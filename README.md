@@ -1,68 +1,85 @@
 # RNASAKS AI TRADING BOT
 
-**Telegram-operated, analysis-only crypto market assistant.**
+**Telegram-operated, strict analysis-only crypto market assistant.**
 
-> Safety boundary: public Binance market data, local calculations, optional AI commentary and simulated paper trading only. The project must never place, modify, or cancel exchange orders, transfer funds, or request withdrawal permissions.
+> Safety boundary: Binance public market data, local calculations, optional AI commentary and simulated paper trading only. The project must never place, modify, or cancel exchange orders, transfer funds, or request withdrawal permissions.
 
-## Implemented in the current foundation
+## Current features
 
-- Telegram polling bot with fail-closed numeric user-ID allowlist
+- Telegram commands with fail-closed numeric user-ID allowlist
 - Binance Spot public ticker and OHLCV retrieval (5m, 15m, 1h, 4h, 1d)
 - RSI(14), MACD, EMA 20/50/200, ATR(14), volume average and forming-candle flag
 - Position-size arithmetic with a configurable maximum risk ceiling
 - Optional independent OpenAI + Anthropic review of the same structured snapshot
 - EMA regime historical simulation with fee and slippage assumptions
-- Local SQLite simulated paper-trade journal with risk validation and estimated fees
+- Simulated paper-trade journal with risk validation and estimated fees
+- SQLite for local development; Postgres for persistent cloud storage
+- Vercel-compatible FastAPI Telegram webhook with Telegram secret-header verification
 - Eleven-skill registry with explicit implemented/planned statuses
 - GitHub Actions compile and pytest workflow
 
-## Not implemented yet
+## Vercel deployment (Webhook mode)
 
-Automated market scanner, source-verified news feed, conditional entry/exit scenario builder, scheduled Telegram alerts, premium dashboard, drawdown analytics, advanced walk-forward/backtest statistics, and separate US Congress public-disclosure research (Trader Pelosi). These are roadmap items, not active features.
+Vercel runs request-driven Functions, not a permanent Telegram polling worker. This repository's Vercel entrypoint is `app.py`; Telegram sends updates to `/api/webhook`. Do not run `python bot.py` (polling) while the webhook is active.
 
-## 24/7 cloud deployment (Railway)
+### 1. Prepare credentials safely
 
-This repository includes a Dockerfile and Procfile for running the Telegram polling worker as a long-lived service.
+1. If an earlier Telegram token was ever committed to the public repository, revoke it with BotFather and create a new token. Do not reuse the exposed token.
+2. Do not paste tokens or database connection strings into ChatGPT or commit them to Git.
+3. Create a random webhook secret (32+ characters; only letters, numbers, underscore and hyphen), for example with `python -c "import secrets; print(secrets.token_urlsafe(32).replace('-', '_'))"`.
+4. Keep the new bot token, webhook secret and database URL private.
 
-1. Rotate the Telegram bot token in BotFather first if an earlier token was ever committed to this repository. Do not reuse an exposed token.
-2. Sign in to Railway and create a new project from this GitHub repository.
-3. Deploy it as a worker/service using the repository Dockerfile. Keep exactly one active polling worker for this bot token.
-4. Add these variables in the Railway service Variables panel:
-   - `TELEGRAM_BOT_TOKEN`: the newly rotated token (secret)
-   - `TELEGRAM_ALLOWED_USER_IDS`: your numeric Telegram user ID(s), comma-separated
-   - `DATABASE_PATH`: `/app/data/rnasaks.sqlite3`
-   - `BINANCE_BASE_URL`: `https://api.binance.com`
-   - `DEFAULT_SYMBOL`: `BTCUSDT`
-   - `DEFAULT_TIMEFRAME`: `1h`
-   - `REQUEST_TIMEOUT_SECONDS`: `12`
-   - `DEFAULT_ACCOUNT_CAPITAL`: `10000`
-   - `DEFAULT_RISK_PERCENT`: `0.5`
-   - `MAX_RISK_PERCENT`: `1.0`
-   - Optional: `OPENAI_API_KEY`, `OPENAI_MODEL`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`
-5. Attach a Railway Volume mounted at `/app/data` so the SQLite paper-trade journal survives redeploys and restarts.
-6. Use a paid always-on plan for continuous operation; free services may sleep or stop when their usage allowance is exhausted.
-7. Check deployment logs, then send `/start` to the bot in Telegram.
+### 2. Create a free persistent Postgres database
 
-Do not run a second copy of this bot with the same token while the Railway worker is polling. If another host currently polls the token, stop that worker before starting Railway. Never add Binance trading API keys; this bot is analysis-only.
+Create a Neon Free project at https://neon.com/ and copy its Postgres connection string. Neon Free currently includes monthly compute and storage allowances; the database scales to zero when idle and wakes on the next request. If free quotas are exhausted, database requests can be suspended until the next monthly period. Check current limits at https://neon.com/docs/introduction/plans.
 
-Railway billing and plan details can change; check the current Railway pricing page before enabling paid service: https://railway.com/pricing
+### 3. Deploy this GitHub branch to Vercel
 
-## Termux setup
+Connect the repository `Rnasaks/RNASAKS-TRADING-BOT` to a Vercel project and deploy branch `vercel-webhook-migration` as a preview first. Vercel detects the FastAPI Python entrypoint. Do not deploy to production until preview checks pass.
+
+### 4. Configure Vercel Environment Variables
+
+Set the following for **Preview** first (and Production only after validation):
+
+- `TELEGRAM_BOT_TOKEN`: newly rotated BotFather token (Sensitive)
+- `TELEGRAM_ALLOWED_USER_IDS`: your numeric Telegram user ID(s), comma-separated
+- `TELEGRAM_WEBHOOK_SECRET`: random 32+ character secret (Sensitive)
+- `DATABASE_URL`: Neon Postgres connection string (Sensitive)
+- `BINANCE_BASE_URL`: `https://api.binance.com`
+- `DEFAULT_SYMBOL`: `BTCUSDT`
+- `DEFAULT_TIMEFRAME`: `1h`
+- `REQUEST_TIMEOUT_SECONDS`: `12`
+- `DEFAULT_ACCOUNT_CAPITAL`: `10000`
+- `DEFAULT_RISK_PERCENT`: `0.5`
+- `MAX_RISK_PERCENT`: `1.0`
+- Optional AI review: `OPENAI_API_KEY`, `OPENAI_MODEL`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`
+
+Never configure Binance trading API keys. They are not needed or supported.
+
+### 5. Verify the preview before enabling Telegram delivery
+
+- Open `https://YOUR-PREVIEW-URL/healthz`; expected response is JSON with `"ok": true`.
+- Confirm Vercel build and runtime logs have no errors.
+- Ensure the existing polling worker for this same bot token is stopped.
+- Set the webhook once from a trusted local machine where `TELEGRAM_BOT_TOKEN` and `TELEGRAM_WEBHOOK_SECRET` are available as environment variables (or in a private, uncommitted `.env` file):
+  `python setup_webhook.py https://YOUR-PREVIEW-URL`
+- The setup script verifies Telegram's configured webhook URL without printing the token.
+- Send `/start`, then test `/price BTCUSDT`, `/analyze 1h`, `/budget 10000 0.5 100 99`, and the paper journal commands.
+
+If you later promote a different deployment URL, run the setup script again with the new URL. Keep only one active webhook destination for this bot token.
+
+## Local polling development
+
+For local development, install dependencies, copy `.env.example` to `.env`, set the new bot token and your numeric Telegram user ID, then run:
 
 ```bash
-pkg update && pkg upgrade -y
-pkg install python git -y
-git clone https://github.com/Rnasaks/RNASAKS-TRADING-BOT.git
-cd RNASAKS-TRADING-BOT
 python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env
-nano .env
 python bot.py
 ```
 
-Set `TELEGRAM_BOT_TOKEN` and your numeric Telegram account ID in `TELEGRAM_ALLOWED_USER_IDS`. The bot denies all access when the allowlist is empty. Never share the token in chat or commit `.env`.
+Local development uses SQLite via `DATABASE_PATH`. If `DATABASE_URL` is set, Postgres is used instead.
 
 ## Telegram commands
 
@@ -80,19 +97,22 @@ Set `TELEGRAM_BOT_TOKEN` and your numeric Telegram account ID in `TELEGRAM_ALLOW
 
 Roadmap commands: `/news`, `/entry`, `/exit`, `/alerts`, `/settings`.
 
-## Configuration
+## Not implemented yet
 
-See `.env.example`. Binance public endpoints are used without API keys. Optional AI keys are only for analysis text generation. Do not add Binance trading credentials, private keys, seed phrases, withdrawal credentials or broker credentials.
+Automated market scanner, source-verified news feed, conditional entry/exit scenario builder, scheduled Telegram alerts, premium dashboard, drawdown analytics, advanced walk-forward/backtest statistics, and separate US Congress public-disclosure research (Trader Pelosi). These are roadmap items, not active features.
 
-## Safety architecture
+## Security and operational constraints
 
 - No exchange order endpoints, broker execution, transfers or withdrawals
 - No exchange API credentials are supported or required
 - Telegram allowlist; deny access if no IDs are configured
+- Telegram webhook requests are checked against the configured secret header
+- Vercel local filesystem is not durable; cloud paper-trade and event records require Postgres `DATABASE_URL`
 - AI outputs are opinions, not verified facts or consensus signals
-- Paper trades are local simulations and never reach an exchange
+- Paper trades are simulations and never reach an exchange
 - Backtest results are historical simulations, not forecasts
-- Analysis is descriptive and can be wrong; independently verify data and risk
+- Vercel Hobby Functions have finite execution limits and usage allowances; this is not a permanent background worker or a 24/7 uptime guarantee
+- Do not run polling and webhook modes at the same time for one bot token
 
 ## License
 
