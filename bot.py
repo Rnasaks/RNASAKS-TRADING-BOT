@@ -436,7 +436,8 @@ def build_application():
         ("start", start), ("help", help_command), ("price", price),
         ("analyze", analyze), ("signal", signal_command), ("risk", risk_command),
         ("budget", budget), ("backtest", backtest_command), ("paper", paper_command),
-        ("journal", journal), ("ai", ai_command), ("skills", skills), ("status", status),\n        ("scanner", scanner_command),
+        ("journal", journal), ("ai", ai_command), ("skills", skills), ("status", status),
+        ("scanner", scanner_command),
     ]
     for command, callback in handlers:
         app.add_handler(CommandHandler(command, callback))
