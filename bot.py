@@ -1,4 +1,4 @@
-"""Telegram interface. Only public market-data reads and local calculations are allowed."""
+"""Telegram interface. Public market data, local calculations and simulated paper trades only."""
 from __future__ import annotations
 
 import logging
@@ -13,6 +13,9 @@ from market_data import BinancePublicClient, MarketDataError, VALID_INTERVALS
 from risk import position_size
 from skills import SKILLS, COMMAND_STATUS
 from storage import log_event, init_db
+from paper import open_trade, close_trade, list_trades
+from backtest import run_ema_backtest
+from ai_review import dual_review
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -37,8 +40,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return await deny(update)
     await update.effective_message.reply_text(
         "RNASAKS AI TRADING BOT\nMode: STRICT ANALYSIS-ONLY\n"
-        "No exchange orders, broker execution or withdrawals.\n"
-        "Use /help to view commands."
+        "Binance public market data + local calculations + simulated paper trades.\n"
+        "No exchange orders, broker execution or withdrawals.\nUse /help to view commands."
     )
 
 
@@ -50,10 +53,15 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         "/price [BTCUSDT] - public 24h ticker\n"
         "/analyze [5m|15m|1h|4h|1d] - technical snapshot\n"
         "/signal - descriptive status only; no buy/sell calls\n"
+        "/ai [timeframe] - independent Claude + OpenAI review\n"
         "/risk - risk calculator instructions\n"
         "/budget capital risk_pct entry stop - position-size math\n"
+        "/backtest [timeframe] [fastEMA] [slowEMA] - historical simulation\n"
+        "/paper open LONG|SHORT entry stop units [symbol]\n"
+        "/paper close trade_id exit_price - close simulated trade\n"
+        "/journal - recent simulated trade journal\n"
         "/skills - eleven-skill registry\n/status - service status\n"
-        "Planned: /news /entry /exit /backtest /paper /alerts /journal /ai /settings"
+        "Planned: /news /entry /exit /alerts /settings"
     )
 
 
@@ -77,6 +85,13 @@ async def price(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.effective_message.reply_text(f"Market data unavailable: {exc}")
 
 
+async def _snapshot(context: ContextTypes.DEFAULT_TYPE, interval: str) -> tuple[dict, object]:
+    settings = context.application.bot_data["settings"]
+    rows = await context.application.bot_data["market"].klines(settings.default_symbol, interval, 250)
+    frame = candles_to_frame(rows)
+    return summarize(frame), frame
+
+
 async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not authorized(update, context):
         return await deny(update)
@@ -85,8 +100,7 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if interval not in VALID_INTERVALS:
         return await update.effective_message.reply_text("Use timeframe: 5m, 15m, 1h, 4h or 1d.")
     try:
-        rows = await context.application.bot_data["market"].klines(settings.default_symbol, interval, 250)
-        result = summarize(candles_to_frame(rows))
+        result, _ = await _snapshot(context, interval)
         fmt = lambda value: "n/a" if value is None else f"{value:,.4f}"
         await update.effective_message.reply_text(
             f"TECHNICAL SNAPSHOT | {settings.default_symbol} | {interval}\n"
@@ -101,6 +115,36 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         log_event(settings.database_path, update.effective_user.id, "analyze", interval)
     except (ValueError, MarketDataError, KeyError, IndexError) as exc:
         await update.effective_message.reply_text(f"Analysis unavailable: {exc}")
+
+
+async def ai_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not authorized(update, context):
+        return await deny(update)
+    interval = context.args[0].lower() if context.args else "1h"
+    if interval not in VALID_INTERVALS:
+        return await update.effective_message.reply_text("Use timeframe: 5m, 15m, 1h, 4h or 1d.")
+    try:
+        snapshot, _ = await _snapshot(context, interval)
+        await update.effective_message.reply_text("Requesting independent AI reviews. This may take a few seconds.")
+        reviews = await dual_review({"symbol": context.application.bot_data["settings"].default_symbol,
+                                     "timeframe": interval, "market_snapshot": snapshot})
+        for provider in ("openai", "claude"):
+            text = reviews[provider]
+            await update.effective_message.reply_text(
+                f"{provider.upper()} REVIEW\n{text[:3500]}"
+            )
+        if reviews["both_available"]:
+            await update.effective_message.reply_text(
+                "Comparison: both provider outputs are available. Compare their evidence and disagreements manually; "
+                "no automated consensus is treated as a trade signal."
+            )
+        else:
+            await update.effective_message.reply_text(
+                "Dual review incomplete. Configure both provider API keys and check provider availability. "
+                "Do not treat a single provider as consensus."
+            )
+    except (ValueError, MarketDataError, KeyError, IndexError) as exc:
+        await update.effective_message.reply_text(f"AI review unavailable: {exc}")
 
 
 async def signal_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -123,7 +167,7 @@ async def risk_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         f"Configured hard ceiling: {settings.max_risk_percent:.2f}%\n"
         "Use /budget capital risk_percent entry_price stop_price\n"
         "Formula: risk amount = capital × risk%; units = risk amount ÷ |entry − stop|. "
-        "Fees, slippage and contract specifications are not included yet."
+        "Fees and slippage are excluded from this calculator."
     )
 
 
@@ -148,6 +192,86 @@ async def budget(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.effective_message.reply_text(f"Invalid inputs: {exc}")
 
 
+async def backtest_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not authorized(update, context):
+        return await deny(update)
+    interval = context.args[0].lower() if context.args else "1h"
+    if interval not in VALID_INTERVALS:
+        return await update.effective_message.reply_text("Use timeframe: 5m, 15m, 1h, 4h or 1d.")
+    try:
+        fast = int(context.args[1]) if len(context.args) > 1 else 20
+        slow = int(context.args[2]) if len(context.args) > 2 else 50
+        settings = context.application.bot_data["settings"]
+        rows = await context.application.bot_data["market"].klines(settings.default_symbol, interval, 1000)
+        result = run_ema_backtest(candles_to_frame(rows), fast, slow)
+        await update.effective_message.reply_text(
+            f"HISTORICAL SIMULATION | {settings.default_symbol} | {interval}\n"
+            f"Bars: {result['bars']} | EMA: {fast}/{slow}\n"
+            f"Trade events: {result['trade_events']}\n"
+            f"Simulated total return: {result['total_return_pct']:.2f}%\n"
+            f"Maximum drawdown: {result['max_drawdown_pct']:.2f}%\n"
+            f"Fee / slippage assumption per side: {result['fee_rate_pct_per_side']:.2f}% / "
+            f"{result['slippage_rate_pct_per_side']:.2f}%\n"
+            f"Method: {result['method']}\n"
+            "Historical simulation only. No out-of-sample validation; not a forecast or trade instruction."
+        )
+        log_event(settings.database_path, update.effective_user.id, "backtest", interval)
+    except (ValueError, MarketDataError, KeyError, IndexError) as exc:
+        await update.effective_message.reply_text(f"Backtest unavailable: {exc}")
+
+
+async def paper_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not authorized(update, context):
+        return await deny(update)
+    settings = context.application.bot_data["settings"]
+    if not context.args:
+        return await update.effective_message.reply_text(
+            "Paper only.\nOpen: /paper open LONG|SHORT entry stop units [symbol]\n"
+            "Close: /paper close trade_id exit_price"
+        )
+    try:
+        action = context.args[0].lower()
+        if action == "open" and len(context.args) in (5, 6):
+            side, entry, stop, units = context.args[1:5]
+            symbol = context.args[5] if len(context.args) == 6 else settings.default_symbol
+            trade_id = open_trade(settings.database_path, symbol, side, float(entry), float(stop),
+                                  float(units), settings.default_capital, settings.max_risk_percent)
+            await update.effective_message.reply_text(
+                f"SIMULATED PAPER TRADE OPENED | ID {trade_id}\n{symbol.upper()} {side.upper()}\n"
+                f"Entry {float(entry):.6f} | Stop {float(stop):.6f} | Units {float(units):.8f}\n"
+                "No exchange order was sent."
+            )
+        elif action == "close" and len(context.args) == 3:
+            result = close_trade(settings.database_path, int(context.args[1]), float(context.args[2]))
+            await update.effective_message.reply_text(
+                f"SIMULATED PAPER TRADE CLOSED | ID {result['id']}\n"
+                f"Gross PnL: {result['gross_pnl']:.4f}\nFees: {result['fees']:.4f}\n"
+                f"Net PnL: {result['net_pnl']:.4f}\nNo exchange order was sent."
+            )
+        else:
+            await update.effective_message.reply_text(
+                "Usage: /paper open LONG|SHORT entry stop units [symbol]\n"
+                "or /paper close trade_id exit_price"
+            )
+    except (ValueError, IndexError, TypeError) as exc:
+        await update.effective_message.reply_text(f"Paper trade rejected: {exc}")
+
+
+async def journal(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not authorized(update, context):
+        return await deny(update)
+    settings = context.application.bot_data["settings"]
+    rows = list_trades(settings.database_path)
+    if not rows:
+        return await update.effective_message.reply_text("Paper journal is empty. No simulated trades recorded.")
+    lines = ["SIMULATED PAPER JOURNAL"]
+    for row in rows:
+        state = row["status"]
+        pnl = f" | Net PnL {row['net_pnl']:.4f}" if row["net_pnl"] is not None else ""
+        lines.append(f"#{row['id']} {row['symbol']} {row['side']} {state} | Entry {row['entry']:.4f}{pnl}")
+    await update.effective_message.reply_text("\n".join(lines))
+
+
 async def skills(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not authorized(update, context):
         return await deny(update)
@@ -163,8 +287,10 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "SERVICE STATUS: RUNNING\nMode: STRICT ANALYSIS-ONLY\n"
         "Exchange: Binance Spot public endpoints only\n"
         f"Default symbol: {settings.default_symbol}\n"
-        "AI providers: not connected in this release\n"
-        "Dashboard: not implemented yet\n"
+        "AI: optional dual provider review (requires both API keys)\n"
+        "Paper trading: local simulation only\n"
+        "Backtest: basic EMA regime simulation\n"
+        "Alerts/dashboard/news verification: not implemented yet\n"
         "Live order execution: NOT AVAILABLE BY DESIGN"
     )
 
@@ -186,14 +312,14 @@ def build_application():
     if not settings.allowed_user_ids:
         raise RuntimeError("TELEGRAM_ALLOWED_USER_IDS is empty. Configure your Telegram numeric ID; access is fail-closed.")
     init_db(settings.database_path)
-    from market_data import BinancePublicClient
     app = Application.builder().token(settings.telegram_token).build()
     app.bot_data["settings"] = settings
     app.bot_data["market"] = BinancePublicClient(settings.binance_base_url, settings.request_timeout)
     handlers = [
         ("start", start), ("help", help_command), ("price", price),
         ("analyze", analyze), ("signal", signal_command), ("risk", risk_command),
-        ("budget", budget), ("skills", skills), ("status", status),
+        ("budget", budget), ("backtest", backtest_command), ("paper", paper_command),
+        ("journal", journal), ("ai", ai_command), ("skills", skills), ("status", status),
     ]
     for command, callback in handlers:
         app.add_handler(CommandHandler(command, callback))
