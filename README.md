@@ -20,6 +20,33 @@
 
 Automated market scanner, source-verified news feed, conditional entry/exit scenario builder, scheduled Telegram alerts, premium dashboard, drawdown analytics, advanced walk-forward/backtest statistics, and separate US Congress public-disclosure research (Trader Pelosi). These are roadmap items, not active features.
 
+## 24/7 cloud deployment (Railway)
+
+This repository includes a Dockerfile and Procfile for running the Telegram polling worker as a long-lived service.
+
+1. Rotate the Telegram bot token in BotFather first if an earlier token was ever committed to this repository. Do not reuse an exposed token.
+2. Sign in to Railway and create a new project from this GitHub repository.
+3. Deploy it as a worker/service using the repository Dockerfile. Keep exactly one active polling worker for this bot token.
+4. Add these variables in the Railway service Variables panel:
+   - `TELEGRAM_BOT_TOKEN`: the newly rotated token (secret)
+   - `TELEGRAM_ALLOWED_USER_IDS`: your numeric Telegram user ID(s), comma-separated
+   - `DATABASE_PATH`: `/app/data/rnasaks.sqlite3`
+   - `BINANCE_BASE_URL`: `https://api.binance.com`
+   - `DEFAULT_SYMBOL`: `BTCUSDT`
+   - `DEFAULT_TIMEFRAME`: `1h`
+   - `REQUEST_TIMEOUT_SECONDS`: `12`
+   - `DEFAULT_ACCOUNT_CAPITAL`: `10000`
+   - `DEFAULT_RISK_PERCENT`: `0.5`
+   - `MAX_RISK_PERCENT`: `1.0`
+   - Optional: `OPENAI_API_KEY`, `OPENAI_MODEL`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`
+5. Attach a Railway Volume mounted at `/app/data` so the SQLite paper-trade journal survives redeploys and restarts.
+6. Use a paid always-on plan for continuous operation; free services may sleep or stop when their usage allowance is exhausted.
+7. Check deployment logs, then send `/start` to the bot in Telegram.
+
+Do not run a second copy of this bot with the same token while the Railway worker is polling. If another host currently polls the token, stop that worker before starting Railway. Never add Binance trading API keys; this bot is analysis-only.
+
+Railway billing and plan details can change; check the current Railway pricing page before enabling paid service: https://railway.com/pricing
+
 ## Termux setup
 
 ```bash
