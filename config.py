@@ -32,6 +32,11 @@ class Settings:
     default_risk_percent: float
     max_risk_percent: float
     database_path: str
+    database_url: str
+
+    @property
+    def database_target(self) -> str:
+        return self.database_url or self.database_path
 
 
 def load_settings() -> Settings:
@@ -42,6 +47,8 @@ def load_settings() -> Settings:
     default_risk = float(os.getenv("DEFAULT_RISK_PERCENT", "0.5"))
     if not (0 < default_risk <= max_risk <= 1.0):
         raise ValueError("Risk percentages must satisfy 0 < default <= max <= 1.0")
+    database_url = os.getenv("DATABASE_URL", "").strip()
+    database_path = os.getenv("DATABASE_PATH", "/tmp/rnasaks.sqlite3" if os.getenv("VERCEL") else "data/rnasaks.sqlite3")
     return Settings(
         telegram_token=os.getenv("TELEGRAM_BOT_TOKEN", "").strip(),
         allowed_user_ids=_csv_ints(os.getenv("TELEGRAM_ALLOWED_USER_IDS", "")),
@@ -52,5 +59,6 @@ def load_settings() -> Settings:
         default_capital=float(os.getenv("DEFAULT_ACCOUNT_CAPITAL", "10000")),
         default_risk_percent=default_risk,
         max_risk_percent=max_risk,
-        database_path=os.getenv("DATABASE_PATH", "data/rnasaks.sqlite3"),
+        database_path=database_path,
+        database_url=database_url,
     )
