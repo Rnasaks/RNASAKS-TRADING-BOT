@@ -80,7 +80,7 @@ async def price(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             f"Retrieved UTC: {datetime.fromtimestamp(data['retrieved_at'], timezone.utc).isoformat()}\n"
             "Data is informational, not an execution instruction."
         )
-        log_event(settings.database_path, update.effective_user.id, "price", symbol)
+        log_event(settings.database_target, update.effective_user.id, "price", symbol)
     except (ValueError, MarketDataError, KeyError) as exc:
         await update.effective_message.reply_text(f"Market data unavailable: {exc}")
 
@@ -112,7 +112,7 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             "Interpretation is descriptive only. Indicators can lag; verify structure, liquidity and risk independently.\n"
             "No buy/sell signal is generated."
         )
-        log_event(settings.database_path, update.effective_user.id, "analyze", interval)
+        log_event(settings.database_target, update.effective_user.id, "analyze", interval)
     except (ValueError, MarketDataError, KeyError, IndexError) as exc:
         await update.effective_message.reply_text(f"Analysis unavailable: {exc}")
 
@@ -187,7 +187,7 @@ async def budget(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             f"Notional exposure: {result['notional']:,.2f}\n"
             "Calculation only — not an order and not a trade recommendation."
         )
-        log_event(settings.database_path, update.effective_user.id, "budget", f"risk={risk_pct}")
+        log_event(settings.database_target, update.effective_user.id, "budget", f"risk={risk_pct}")
     except (ValueError, OverflowError) as exc:
         await update.effective_message.reply_text(f"Invalid inputs: {exc}")
 
@@ -215,7 +215,7 @@ async def backtest_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             f"Method: {result['method']}\n"
             "Historical simulation only. No out-of-sample validation; not a forecast or trade instruction."
         )
-        log_event(settings.database_path, update.effective_user.id, "backtest", interval)
+        log_event(settings.database_target, update.effective_user.id, "backtest", interval)
     except (ValueError, MarketDataError, KeyError, IndexError) as exc:
         await update.effective_message.reply_text(f"Backtest unavailable: {exc}")
 
@@ -234,7 +234,7 @@ async def paper_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         if action == "open" and len(context.args) in (5, 6):
             side, entry, stop, units = context.args[1:5]
             symbol = context.args[5] if len(context.args) == 6 else settings.default_symbol
-            trade_id = open_trade(settings.database_path, symbol, side, float(entry), float(stop),
+            trade_id = open_trade(settings.database_target, symbol, side, float(entry), float(stop),
                                   float(units), settings.default_capital, settings.max_risk_percent)
             await update.effective_message.reply_text(
                 f"SIMULATED PAPER TRADE OPENED | ID {trade_id}\n{symbol.upper()} {side.upper()}\n"
@@ -242,7 +242,7 @@ async def paper_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
                 "No exchange order was sent."
             )
         elif action == "close" and len(context.args) == 3:
-            result = close_trade(settings.database_path, int(context.args[1]), float(context.args[2]))
+            result = close_trade(settings.database_target, int(context.args[1]), float(context.args[2]))
             await update.effective_message.reply_text(
                 f"SIMULATED PAPER TRADE CLOSED | ID {result['id']}\n"
                 f"Gross PnL: {result['gross_pnl']:.4f}\nFees: {result['fees']:.4f}\n"
@@ -261,7 +261,7 @@ async def journal(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not authorized(update, context):
         return await deny(update)
     settings = context.application.bot_data["settings"]
-    rows = list_trades(settings.database_path)
+    rows = list_trades(settings.database_target)
     if not rows:
         return await update.effective_message.reply_text("Paper journal is empty. No simulated trades recorded.")
     lines = ["SIMULATED PAPER JOURNAL"]
@@ -311,7 +311,7 @@ def build_application():
         raise RuntimeError("TELEGRAM_BOT_TOKEN is missing. Copy .env.example to .env and configure it.")
     if not settings.allowed_user_ids:
         raise RuntimeError("TELEGRAM_ALLOWED_USER_IDS is empty. Configure your Telegram numeric ID; access is fail-closed.")
-    init_db(settings.database_path)
+    init_db(settings.database_target)
     app = Application.builder().token(settings.telegram_token).build()
     app.bot_data["settings"] = settings
     app.bot_data["market"] = BinancePublicClient(settings.binance_base_url, settings.request_timeout)
