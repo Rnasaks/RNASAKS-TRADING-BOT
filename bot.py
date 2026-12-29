@@ -16,6 +16,7 @@ from storage import log_event, init_db
 from paper import open_trade, close_trade, list_trades
 from backtest import run_ema_backtest
 from ai_review import dual_review
+from scanner import run_market_scan
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -35,7 +36,7 @@ BOT_COMMANDS = [
     BotCommand("paper", "Manage simulated paper trades"),
     BotCommand("journal", "View paper-trade journal"),
     BotCommand("skills", "View module availability"),
-    BotCommand("scanner", "Planned: market scanner"),
+    BotCommand("scanner", "Scan top 50 USDT pairs on 15m/1h/4h"),
     BotCommand("news", "Planned: market news"),
     BotCommand("entry", "Planned: entry scenario planner"),
     BotCommand("exit", "Planned: exit scenario planner"),
@@ -96,6 +97,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         "/paper close trade_id exit_price - close simulated trade\n"
         "/journal - recent simulated trade journal\n"
         "/skills - eleven-skill registry\n/status - service status\n"
+        "/scanner - scan top 50 USDT Spot pairs across 15m/1h/4h\n"
         "Planned: /news /entry /exit /alerts /settings"
     )
 
@@ -351,6 +353,65 @@ async def status(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     )
 
 
+async def scanner_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not authorized(update, context):
+        return await deny(update)
+    if context.args:
+        return await update.effective_message.reply_text(
+            "Usage: /scanner — scans the top 50 USDT Spot pairs on 15m, 1h and 4h."
+        )
+    message = await update.effective_message.reply_text(
+        "Starting market scan: top 50 USDT Spot pairs × 15m/1h/4h. "
+        "Only completed candles are used; this may take some time."
+    )
+    try:
+        client = context.application.bot_data["market"]
+        report = await run_market_scan(client, limit=50)
+        lines = [
+            "RNASAKS MULTI-TIMEFRAME MARKET SCAN",
+            f"Requested: {report['requested']} | Scanned: {report['scanned']} | Failed: {report['failed']}",
+            "Timeframes: 15m / 1h / 4h | Closed candles only",
+            "",
+        ]
+        for item in report["results"][:12]:
+            tf_parts = []
+            for interval in ("15m", "1h", "4h"):
+                snap = item["timeframes"].get(interval)
+                if not snap:
+                    tf_parts.append(f"{interval}: n/a")
+                    continue
+                rsi = "n/a" if snap["rsi"] is None else f"{snap['rsi']:.0f}"
+                vol = "n/a" if snap["volume_ratio"] is None else f"{snap['volume_ratio']:.2f}x"
+                tf_parts.append(f"{interval} {snap['score']:+d} (RSI {rsi}, Vol {vol})")
+            lines.append(
+                f"{item['symbol']} | {item['context']} | Score {item['score']:+d}\n"
+                + " · ".join(tf_parts)
+            )
+        if report["failed"]:
+            failed_symbols = ", ".join(item["symbol"] for item in report["failures"][:8])
+            lines.extend(["", f"Unavailable pairs (sample): {failed_symbols}"])
+        lines.extend([
+            "",
+            "Score is a descriptive indicator summary, not a probability or trade signal.",
+            "No buy/sell calls. Verify structure, liquidity, volatility and risk independently.",
+        ])
+        output = "\n".join(lines)
+        await message.edit_text(output[:3900])
+        log_event(
+            context.application.bot_data["settings"].database_target,
+            update.effective_user.id,
+            "scanner",
+            f"requested={report['requested']};scanned={report['scanned']};failed={report['failed']}",
+        )
+    except (ValueError, MarketDataError, KeyError, TimeoutError) as exc:
+        await message.edit_text(f"Market scan unavailable: {exc}")
+    except Exception:
+        log.exception("Unexpected market scanner failure")
+        await message.edit_text(
+            "Market scan failed unexpectedly. No scan result is being reported; check runtime logs."
+        )
+
+
 async def planned(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not authorized(update, context):
         return await deny(update)
@@ -376,6 +437,7 @@ def build_application():
         ("analyze", analyze), ("signal", signal_command), ("risk", risk_command),
         ("budget", budget), ("backtest", backtest_command), ("paper", paper_command),
         ("journal", journal), ("ai", ai_command), ("skills", skills), ("status", status),
+        ("scanner", scanner_command),
     ]
     for command, callback in handlers:
         app.add_handler(CommandHandler(command, callback))

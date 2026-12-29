@@ -99,7 +99,7 @@ Roadmap commands: `/news`, `/entry`, `/exit`, `/alerts`, `/settings`.
 
 ## Not implemented yet
 
-Automated market scanner, source-verified news feed, conditional entry/exit scenario builder, scheduled Telegram alerts, premium dashboard, drawdown analytics, advanced walk-forward/backtest statistics, and separate US Congress public-disclosure research (Trader Pelosi). These are roadmap items, not active features.
+Source-verified news feed, conditional entry/exit scenario builder, scheduled Telegram alerts, premium dashboard, drawdown analytics, advanced walk-forward/backtest statistics, and separate US Congress public-disclosure research (Trader Pelosi). These are roadmap items, not active features. The scanner is an initial indicator-based release; swing-structure, BOS/CHoCH and liquidity-sweep detection are not included yet.
 
 ## Security and operational constraints
 

@@ -19,13 +19,13 @@ class BinancePublicClient:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
 
-    async def _get(self, path: str, params: dict[str, Any]) -> Any:
+    async def _get(self, path: str, params: dict[str, Any] | None = None) -> Any:
         url = f"{self.base_url}{path}"
         last_error: Exception | None = None
         for attempt in range(3):
             try:
                 async with httpx.AsyncClient(timeout=self.timeout) as client:
-                    response = await client.get(url, params=params)
+                    response = await client.get(url, params=params or {})
                     if response.status_code in (418, 429):
                         raise MarketDataError(f"Binance rate limit response: HTTP {response.status_code}")
                     response.raise_for_status()
@@ -51,6 +51,33 @@ class BinancePublicClient:
             "quote_volume_24h": float(data["quoteVolume"]),
             "retrieved_at": int(time.time()),
         }
+
+    async def top_usdt_symbols(self, limit: int = 50) -> list[str]:
+        """Return the highest quote-volume actively trading Spot USDT pairs."""
+        if not 1 <= limit <= 100:
+            raise ValueError("Scanner limit must be between 1 and 100")
+        exchange_info, tickers = await asyncio.gather(
+            self._get("/api/v3/exchangeInfo"),
+            self._get("/api/v3/ticker/24hr"),
+        )
+        eligible = {
+            item["symbol"]
+            for item in exchange_info.get("symbols", [])
+            if item.get("status") == "TRADING"
+            and item.get("quoteAsset") == "USDT"
+            and item.get("isSpotTradingAllowed", False)
+            and item.get("symbol", "").isalnum()
+        }
+        ranked = [
+            (item["symbol"], float(item.get("quoteVolume", 0)))
+            for item in tickers
+            if item.get("symbol") in eligible
+        ]
+        ranked.sort(key=lambda item: item[1], reverse=True)
+        symbols = [symbol for symbol, quote_volume in ranked if quote_volume > 0][:limit]
+        if not symbols:
+            raise MarketDataError("Binance returned no eligible USDT Spot pairs")
+        return symbols
 
     async def klines(self, symbol: str = "BTCUSDT", interval: str = "1h", limit: int = 250) -> list[list[Any]]:
         symbol = _validate_symbol(symbol)
