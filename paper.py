@@ -31,6 +31,10 @@ def open_trade(path: str, symbol: str, side: str, entry: float, stop: float,
         raise ValueError("Use a valid symbol and side LONG or SHORT")
     if min(entry, stop, units, capital, max_risk_percent) <= 0 or entry == stop:
         raise ValueError("Prices, units, capital and risk limit must be positive; entry != stop")
+    if side == "LONG" and stop >= entry:
+        raise ValueError("A LONG paper stop must be below entry")
+    if side == "SHORT" and stop <= entry:
+        raise ValueError("A SHORT paper stop must be above entry")
     if max_risk_percent > 1.0:
         raise ValueError("Risk ceiling cannot exceed 1.0%")
     risk_amount = abs(entry - stop) * units
