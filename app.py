@@ -8,7 +8,8 @@ import re
 import secrets
 
 from fastapi import FastAPI, HTTPException, Request
-from telegram import Update
+from fastapi.responses import HTMLResponse
+from telegram import Bot, Update
 
 from bot import build_application
 from config import load_settings
@@ -20,11 +21,84 @@ log = logging.getLogger("rnasaks.webhook")
 app = FastAPI(title="RNASAKS AI Trading Bot", docs_url=None, redoc_url=None)
 _MAX_BODY_BYTES = 1_048_576
 _SECRET_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,256}$")
+_PRODUCTION_WEBHOOK_URL = "https://rnasaks-trading-bot.vercel.app/api/webhook"
 
 
 @app.get("/")
 async def root() -> dict:
     return {"service": "RNASAKS AI TRADING BOT", "mode": "STRICT ANALYSIS-ONLY"}
+
+
+@app.get("/setup", response_class=HTMLResponse)
+async def webhook_setup_page() -> str:
+    """Small same-origin form; the setup secret is sent only in a request header."""
+    return """<!doctype html>
+<html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RNASAKS Telegram Setup</title>
+<style>
+body{font:16px system-ui;max-width:520px;margin:40px auto;padding:0 18px}
+input,button{box-sizing:border-box;width:100%;padding:14px;margin:10px 0}
+button{background:#111;color:white;border:0;border-radius:8px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+<h2>Telegram Webhook Setup</h2>
+<p>Enter the TELEGRAM_WEBHOOK_SECRET saved in Vercel. It is sent in a secure request header, not in the URL.</p>
+<form id="f"><input id="s" type="password" autocomplete="off" required placeholder="Webhook setup secret">
+<button>Register and verify webhook</button></form>
+<pre id="out" aria-live="polite"></pre>
+<script>
+document.getElementById('f').addEventListener('submit',async e=>{
+ e.preventDefault();
+ const out=document.getElementById('out');
+ out.textContent='Registering…';
+ try{
+  const r=await fetch('/api/register-webhook',{method:'POST',headers:{'X-Webhook-Setup-Key':document.getElementById('s').value}});
+  const data=await r.json();
+  out.textContent=JSON.stringify(data,null,2);
+ }catch(err){out.textContent='Request failed. Check the deployment and try again.';}
+});
+</script></html>"""
+
+
+@app.post("/api/register-webhook")
+async def register_telegram_webhook(request: Request) -> dict:
+    """Register and verify Telegram's webhook using server-side environment secrets."""
+    expected_secret = os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip()
+    supplied_secret = request.headers.get("X-Webhook-Setup-Key", "")
+    if not _SECRET_PATTERN.fullmatch(expected_secret):
+        raise HTTPException(status_code=503, detail="Webhook secret is missing or invalid")
+    if not secrets.compare_digest(supplied_secret, expected_secret):
+        raise HTTPException(status_code=403, detail="Forbidden")
+
+    settings = load_settings()
+    if not settings.telegram_token:
+        raise HTTPException(status_code=503, detail="Bot token is not configured")
+    if not settings.allowed_user_ids:
+        raise HTTPException(status_code=503, detail="Telegram allowlist is not configured")
+    if not settings.database_url:
+        raise HTTPException(status_code=503, detail="Persistent DATABASE_URL is required")
+
+    try:
+        init_db(settings.database_target)
+        async with Bot(settings.telegram_token) as telegram_bot:
+            await telegram_bot.set_webhook(
+                url=_PRODUCTION_WEBHOOK_URL,
+                secret_token=expected_secret,
+                allowed_updates=["message"],
+                drop_pending_updates=False,
+            )
+            info = await telegram_bot.get_webhook_info()
+        if info.url != _PRODUCTION_WEBHOOK_URL:
+            raise RuntimeError("Telegram did not confirm the expected webhook URL")
+        return {
+            "ok": True,
+            "webhook": "registered_and_verified",
+            "url": _PRODUCTION_WEBHOOK_URL,
+            "pending_updates": info.pending_update_count,
+        }
+    except Exception:
+        log.exception("Telegram webhook registration failed")
+        raise HTTPException(status_code=502, detail="Telegram webhook registration failed; check runtime logs")
 
 
 @app.get("/healthz")
