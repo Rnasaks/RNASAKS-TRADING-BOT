@@ -12,7 +12,7 @@ from telegram import Update
 
 from bot import build_application
 from config import load_settings
-from storage import claim_update, release_update
+from storage import claim_update, init_db, release_update
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("rnasaks.webhook")
@@ -30,6 +30,21 @@ async def root() -> dict:
 @app.get("/healthz")
 async def health() -> dict:
     return {"ok": True, "service": "rnasaks-telegram-webhook"}
+
+
+@app.get("/healthz/db")
+async def database_health() -> dict:
+    """Verify PostgreSQL connectivity and initialize required tables."""
+    database_url = os.getenv("DATABASE_URL", "").strip()
+    if not database_url:
+        raise HTTPException(status_code=503, detail="DATABASE_URL is not configured")
+    try:
+        settings = load_settings()
+        init_db(settings.database_target)
+        return {"ok": True, "database": "connected"}
+    except Exception:
+        log.exception("Database health check failed")
+        raise HTTPException(status_code=503, detail="Database connection failed")
 
 
 @app.post("/api/webhook")
