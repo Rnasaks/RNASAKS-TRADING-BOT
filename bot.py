@@ -85,9 +85,10 @@ async def price(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.effective_message.reply_text(f"Market data unavailable: {exc}")
 
 
-async def _snapshot(context: ContextTypes.DEFAULT_TYPE, interval: str) -> tuple[dict, object]:
+async def _snapshot(context: ContextTypes.DEFAULT_TYPE, interval: str, symbol: str | None = None) -> tuple[dict, object]:
     settings = context.application.bot_data["settings"]
-    rows = await context.application.bot_data["market"].klines(settings.default_symbol, interval, 250)
+    selected_symbol = symbol or settings.default_symbol
+    rows = await context.application.bot_data["market"].klines(selected_symbol, interval, 250)
     frame = candles_to_frame(rows)
     return summarize(frame), frame
 
@@ -96,14 +97,34 @@ async def analyze(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not authorized(update, context):
         return await deny(update)
     settings = context.application.bot_data["settings"]
-    interval = context.args[0].lower() if context.args else settings.default_timeframe
+    args = [item.strip() for item in context.args]
+    symbol = settings.default_symbol
+    interval = settings.default_timeframe
+    if len(args) == 1:
+        candidate = args[0].lower()
+        if candidate in VALID_INTERVALS:
+            interval = candidate
+        else:
+            symbol = args[0].upper()
+    elif len(args) == 2:
+        symbol, interval = args[0].upper(), args[1].lower()
+    elif len(args) > 2:
+        return await update.effective_message.reply_text(
+            "Usage: /analyze [SYMBOL] [TIMEFRAME]\\n"
+            "Examples: /analyze 1h | /analyze BTCUSDT 4h"
+        )
+    if not symbol.isalnum() or not 5 <= len(symbol) <= 20:
+        return await update.effective_message.reply_text("Invalid symbol. Example: BTCUSDT")
     if interval not in VALID_INTERVALS:
-        return await update.effective_message.reply_text("Use timeframe: 5m, 15m, 1h, 4h or 1d.")
+        return await update.effective_message.reply_text(
+            "Use timeframe: 5m, 15m, 1h, 4h or 1d.\\n"
+            "Examples: /analyze BTCUSDT 1h | /analyze BTCUSDT 4h"
+        )
     try:
-        result, _ = await _snapshot(context, interval)
+        result, _ = await _snapshot(context, interval, symbol)
         fmt = lambda value: "n/a" if value is None else f"{value:,.4f}"
         await update.effective_message.reply_text(
-            f"TECHNICAL SNAPSHOT | {settings.default_symbol} | {interval}\n"
+            f"TECHNICAL SNAPSHOT | {symbol} | {interval}\\n"
             f"Last candle close: {fmt(result['close'])}\nTrend context: {result['trend']}\n"
             f"EMA 20/50/200: {fmt(result['ema20'])} / {fmt(result['ema50'])} / {fmt(result['ema200'])}\n"
             f"RSI(14): {fmt(result['rsi14'])}\nMACD / Signal: {fmt(result['macd'])} / {fmt(result['macd_signal'])}\n"
