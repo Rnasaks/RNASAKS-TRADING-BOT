@@ -1,10 +1,10 @@
 """Vercel ASGI entrypoint for Telegram webhook delivery."""
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import os
+import re
 import secrets
 
 from fastapi import FastAPI, HTTPException, Request
@@ -18,9 +18,8 @@ logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("rnasaks.webhook")
 
 app = FastAPI(title="RNASAKS AI Trading Bot", docs_url=None, redoc_url=None)
-_telegram_app = None
-_app_lock = asyncio.Lock()
 _MAX_BODY_BYTES = 1_048_576
+_SECRET_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,256}$")
 
 
 @app.get("/")
@@ -35,11 +34,9 @@ async def health() -> dict:
 
 @app.post("/api/webhook")
 async def telegram_webhook(request: Request) -> dict:
-    global _telegram_app
-
     expected_secret = os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip()
-    if not expected_secret:
-        raise HTTPException(status_code=503, detail="Webhook secret is not configured")
+    if not _SECRET_PATTERN.fullmatch(expected_secret):
+        raise HTTPException(status_code=503, detail="Webhook secret is missing or invalid")
     supplied_secret = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
     if not secrets.compare_digest(supplied_secret, expected_secret):
         raise HTTPException(status_code=403, detail="Forbidden")
@@ -64,37 +61,42 @@ async def telegram_webhook(request: Request) -> dict:
     if not isinstance(payload, dict) or not isinstance(payload.get("update_id"), int):
         raise HTTPException(status_code=400, detail="Invalid Telegram update payload")
 
+    settings = load_settings()
+    update_id = payload["update_id"]
     try:
-        async with _app_lock:
-            if _telegram_app is None:
-                candidate = build_application()
-                try:
-                    await candidate.initialize()
-                    await candidate.start()
-                except Exception:
-                    try:
-                        await candidate.shutdown()
-                    except Exception:
-                        log.exception("Failed to shut down partially initialized Telegram application")
-                    raise
-                _telegram_app = candidate
-
-        settings = load_settings()
-        update_id = payload["update_id"]
         if not claim_update(settings.database_target, update_id):
             return {"ok": True, "duplicate": True}
-
-        try:
-            update = Update.de_json(payload, _telegram_app.bot)
-            if update is None:
-                raise ValueError("Telegram update could not be parsed")
-            await _telegram_app.process_update(update)
-        except Exception:
-            release_update(settings.database_target, update_id)
-            raise
-        return {"ok": True}
-    except HTTPException:
-        raise
     except Exception:
+        log.exception("Could not claim Telegram update in persistent storage")
+        raise HTTPException(status_code=503, detail="Persistent storage unavailable")
+
+    telegram_app = None
+    initialized = False
+    started = False
+    try:
+        telegram_app = build_application()
+        await telegram_app.initialize()
+        initialized = True
+        await telegram_app.start()
+        started = True
+        update = Update.de_json(payload, telegram_app.bot)
+        if update is None:
+            raise ValueError("Telegram update could not be parsed")
+        await telegram_app.process_update(update)
+        return {"ok": True}
+    except Exception:
+        release_update(settings.database_target, update_id)
         log.exception("Telegram webhook processing failed")
         raise HTTPException(status_code=500, detail="Webhook processing failed")
+    finally:
+        if telegram_app is not None:
+            if started:
+                try:
+                    await telegram_app.stop()
+                except Exception:
+                    log.exception("Telegram application stop failed")
+            if initialized:
+                try:
+                    await telegram_app.shutdown()
+                except Exception:
+                    log.exception("Telegram application shutdown failed")
