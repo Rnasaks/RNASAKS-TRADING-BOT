@@ -57,6 +57,12 @@ def test_paper_trade_risk_limit_rejects(tmp_path):
                    100, 90, 2, 10_000, 1.0)
 
 
+def test_paper_trade_rejects_wrong_stop_side(tmp_path):
+    with pytest.raises(ValueError):
+        open_trade(str(tmp_path / "paper.sqlite3"), "BTCUSDT", "LONG",
+                   100, 105, 0.1, 10_000, 1.0)
+
+
 def test_backtest_returns_drawdown_and_cost_assumptions():
     result = run_ema_backtest(sample_frame(), 10, 30)
     assert result["bars"] == 250
