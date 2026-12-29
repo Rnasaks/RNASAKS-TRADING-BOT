@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 
-from telegram import Update
+from telegram import Update, BotCommand
 from telegram.ext import Application, CommandHandler, ContextTypes
 
 from config import load_settings
@@ -20,6 +20,41 @@ from ai_review import dual_review
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
 log = logging.getLogger("rnasaks")
+
+BOT_COMMANDS = [
+    BotCommand("start", "Start the bot"),
+    BotCommand("help", "Show all commands and usage"),
+    BotCommand("status", "Check service and feature status"),
+    BotCommand("price", "Get Binance Spot price data"),
+    BotCommand("analyze", "Technical analysis: /analyze 1h"),
+    BotCommand("signal", "View analysis-only signal policy"),
+    BotCommand("ai", "Request independent AI reviews"),
+    BotCommand("risk", "Show risk calculator guidance"),
+    BotCommand("budget", "Calculate hypothetical position size"),
+    BotCommand("backtest", "Run historical EMA simulation"),
+    BotCommand("paper", "Manage simulated paper trades"),
+    BotCommand("journal", "View paper-trade journal"),
+    BotCommand("skills", "View module availability"),
+    BotCommand("scanner", "Planned: market scanner"),
+    BotCommand("news", "Planned: market news"),
+    BotCommand("entry", "Planned: entry scenario planner"),
+    BotCommand("exit", "Planned: exit scenario planner"),
+    BotCommand("alerts", "Planned: market alerts"),
+    BotCommand("settings", "Planned: bot settings"),
+]
+
+
+async def register_telegram_commands(app: Application) -> None:
+    """Publish commands to Telegram's three-line bot menu."""
+    try:
+        await app.bot.set_my_commands(BOT_COMMANDS)
+        from telegram import MenuButtonCommands
+        await app.bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+        log.info("Registered %d Telegram bot menu commands", len(BOT_COMMANDS))
+    except Exception:
+        log.exception("Telegram command-menu registration failed")
+
+
 
 
 def authorized(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
@@ -333,7 +368,7 @@ def build_application():
     if not settings.allowed_user_ids:
         raise RuntimeError("TELEGRAM_ALLOWED_USER_IDS is empty. Configure your Telegram numeric ID; access is fail-closed.")
     init_db(settings.database_target)
-    app = Application.builder().token(settings.telegram_token).build()
+    app = Application.builder().token(settings.telegram_token).post_init(register_telegram_commands).build()
     app.bot_data["settings"] = settings
     app.bot_data["market"] = BinancePublicClient(settings.binance_base_url, settings.request_timeout)
     handlers = [
