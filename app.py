@@ -9,9 +9,9 @@ import secrets
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
-from telegram import Bot, Update
+from telegram import Bot, Update, MenuButtonCommands
 
-from bot import build_application
+from bot import build_application, BOT_COMMANDS
 from config import load_settings
 from storage import claim_update, init_db, release_update
 
@@ -81,6 +81,8 @@ async def register_telegram_webhook(request: Request) -> dict:
     try:
         init_db(settings.database_target)
         async with Bot(settings.telegram_token) as telegram_bot:
+            await telegram_bot.set_my_commands(BOT_COMMANDS)
+            await telegram_bot.set_chat_menu_button(menu_button=MenuButtonCommands())
             await telegram_bot.set_webhook(
                 url=_PRODUCTION_WEBHOOK_URL,
                 secret_token=expected_secret,
