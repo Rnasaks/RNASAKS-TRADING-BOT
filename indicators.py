@@ -26,7 +26,10 @@ def add_indicators(frame: pd.DataFrame) -> pd.DataFrame:
     gain = delta.clip(lower=0).ewm(alpha=1/14, adjust=False).mean()
     loss = (-delta.clip(upper=0)).ewm(alpha=1/14, adjust=False).mean()
     rs = gain / loss.where(loss != 0)
-    data["rsi14"] = 100 - (100 / (1 + rs))
+    rsi = 100 - (100 / (1 + rs))
+    rsi = rsi.mask((loss == 0) & (gain > 0), 100.0)
+    rsi = rsi.mask((loss == 0) & (gain == 0), 50.0)
+    data["rsi14"] = rsi
     ema12 = close.ewm(span=12, adjust=False).mean()
     ema26 = close.ewm(span=26, adjust=False).mean()
     data["macd"] = ema12 - ema26
@@ -58,7 +61,6 @@ def summarize(frame: pd.DataFrame) -> dict:
     macd_signal = float(row["macd_signal"]) if pd.notna(row["macd_signal"]) else None
     atr = float(row["atr14"]) if pd.notna(row["atr14"]) else None
     vol_avg = float(row["volume_sma20"]) if pd.notna(row["volume_sma20"]) else None
-    # Binance returns the currently forming last candle; flag it explicitly.
     now_ms = int(pd.Timestamp.utcnow().timestamp() * 1000)
     candle_complete = int(row["close_time"]) < now_ms
     return {
