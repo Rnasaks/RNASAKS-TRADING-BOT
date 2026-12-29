@@ -1,6 +1,6 @@
 """Skill registry. 'planned' means not yet implemented; never imply otherwise."""
 SKILLS = [
-    ("Trader Scanner", "Crypto market scanning and setup context", "planned"),
+    ("Trader Scanner", "Top 50 USDT Spot pairs across 15m, 1h and 4h using closed candles", "available"),
     ("Trader News", "Source-linked news research with timestamps", "planned"),
     ("Trader Entry", "Conditional entry-zone education, not trade instructions", "planned"),
     ("Trader Exit", "Hypothetical stop/target scenario planning", "planned"),
