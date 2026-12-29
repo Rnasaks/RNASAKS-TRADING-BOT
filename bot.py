@@ -36,7 +36,7 @@ BOT_COMMANDS = [
     BotCommand("paper", "Manage simulated paper trades"),
     BotCommand("journal", "View paper-trade journal"),
     BotCommand("skills", "View module availability"),
-    BotCommand("scanner", "Planned: market scanner"),
+    BotCommand("scanner", "Scan top 50 USDT pairs on 15m/1h/4h"),
     BotCommand("news", "Planned: market news"),
     BotCommand("entry", "Planned: entry scenario planner"),
     BotCommand("exit", "Planned: exit scenario planner"),
