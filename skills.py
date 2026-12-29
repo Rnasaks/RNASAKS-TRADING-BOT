@@ -14,6 +14,6 @@ SKILLS = [
 ]
 
 COMMAND_STATUS = {
-    "scanner": "planned", "news": "planned", "entry": "planned", "exit": "planned",
+    "news": "planned", "entry": "planned", "exit": "planned",
     "alerts": "planned", "settings": "planned",
 }
