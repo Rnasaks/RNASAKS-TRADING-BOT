@@ -5,7 +5,7 @@ import asyncio
 import os
 import sys
 
-from telegram import Bot
+from dotenv import load_dotenv\nfrom telegram import Bot\n\nload_dotenv()
 
 
 async def main() -> None:
