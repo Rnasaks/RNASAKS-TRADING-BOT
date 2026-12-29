@@ -9,7 +9,7 @@ from indicators import candles_to_frame, summarize
 from market_data import MarketDataError
 
 SCAN_TIMEFRAMES = ("15m", "1h", "4h")
-MAX_CONCURRENT_KLINES = 6
+MAX_CONCURRENT_KLINES = 18
 KLINE_LIMIT = 250
 
 
