@@ -11,6 +11,8 @@ from fastapi import FastAPI, HTTPException, Request
 from telegram import Update
 
 from bot import build_application
+from config import load_settings
+from storage import claim_update, release_update
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("rnasaks.webhook")
@@ -49,6 +51,9 @@ async def telegram_webhook(request: Request) -> dict:
     if not os.getenv("TELEGRAM_ALLOWED_USER_IDS", "").strip():
         raise HTTPException(status_code=503, detail="Telegram allowlist is not configured")
 
+    content_length = request.headers.get("content-length")
+    if content_length and content_length.isdigit() and int(content_length) > _MAX_BODY_BYTES:
+        raise HTTPException(status_code=413, detail="Request body too large")
     body = await request.body()
     if len(body) > _MAX_BODY_BYTES:
         raise HTTPException(status_code=413, detail="Request body too large")
@@ -56,20 +61,37 @@ async def telegram_webhook(request: Request) -> dict:
         payload = json.loads(body)
     except (json.JSONDecodeError, UnicodeDecodeError):
         raise HTTPException(status_code=400, detail="Invalid JSON")
-    if not isinstance(payload, dict):
+    if not isinstance(payload, dict) or not isinstance(payload.get("update_id"), int):
         raise HTTPException(status_code=400, detail="Invalid Telegram update payload")
 
     try:
         async with _app_lock:
             if _telegram_app is None:
-                _telegram_app = build_application()
-                await _telegram_app.initialize()
-                await _telegram_app.start()
+                candidate = build_application()
+                try:
+                    await candidate.initialize()
+                    await candidate.start()
+                except Exception:
+                    try:
+                        await candidate.shutdown()
+                    except Exception:
+                        log.exception("Failed to shut down partially initialized Telegram application")
+                    raise
+                _telegram_app = candidate
 
-        update = Update.de_json(payload, _telegram_app.bot)
-        if update is None:
-            raise HTTPException(status_code=400, detail="Invalid Telegram update")
-        await _telegram_app.process_update(update)
+        settings = load_settings()
+        update_id = payload["update_id"]
+        if not claim_update(settings.database_target, update_id):
+            return {"ok": True, "duplicate": True}
+
+        try:
+            update = Update.de_json(payload, _telegram_app.bot)
+            if update is None:
+                raise ValueError("Telegram update could not be parsed")
+            await _telegram_app.process_update(update)
+        except Exception:
+            release_update(settings.database_target, update_id)
+            raise
         return {"ok": True}
     except HTTPException:
         raise
