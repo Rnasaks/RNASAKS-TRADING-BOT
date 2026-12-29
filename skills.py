@@ -4,7 +4,7 @@ SKILLS = [
     ("Trader News", "Source-linked news research with timestamps", "planned"),
     ("Trader Entry", "Conditional entry-zone education, not trade instructions", "planned"),
     ("Trader Exit", "Hypothetical stop/target scenario planning", "planned"),
-    ("Trader Time Machine", "Historical backtesting", "planned"),
+    ("Trader Time Machine", "EMA regime historical simulation with costs", "available"),
     ("Trader Risk", "Risk limits, drawdown and exposure calculations", "available"),
     ("Trader Budget", "Position sizing and capital allocation arithmetic", "available"),
     ("Trader Broker", "Read-only review of a hypothetical trade plan; no broker connection", "planned"),
@@ -14,7 +14,6 @@ SKILLS = [
 ]
 
 COMMAND_STATUS = {
-    "paper": "planned", "backtest": "planned", "news": "planned",
-    "entry": "planned", "exit": "planned", "alerts": "planned",
-    "journal": "planned", "ai": "planned", "settings": "planned",
+    "news": "planned", "entry": "planned", "exit": "planned",
+    "alerts": "planned", "settings": "planned",
 }
